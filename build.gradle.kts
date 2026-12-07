@@ -41,6 +41,10 @@ compose.desktop {
     application {
         mainClass = "com.erkamyazilim.guvenliktarayicidesktop.MainKt"
 
+        buildTypes.release.proguard {
+            isEnabled.set(false)
+        }
+
         nativeDistributions {
             targetFormats(TargetFormat.Exe)
             packageName = "GuvenlikTarayici"
