@@ -1,0 +1,139 @@
+name: Desktop Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  unit-test:
+    name: Birim Testleri
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: JDK 17 kur
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Gradle kurulumu
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Testleri çalıştır
+        run: ./gradlew test --no-daemon
+
+      - name: Test raporlarını yükle
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: build/reports/tests/test
+          retention-days: 7
+
+  package-windows:
+    name: Windows Paketleme
+    needs: unit-test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: JDK 17 kur
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Gradle kurulumu
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Release distributable oluştur
+        run: ./gradlew createReleaseDistributable --no-daemon
+
+      - name: Uygulama klasörünü bul ve sıkıştır
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Path "build/compose/binaries" -Recurse -Filter *.exe | Select-Object -First 1
+          if (-not $exe) {
+            Write-Error "Derlenen .exe dosyası bulunamadı."
+            exit 1
+          }
+          $appDir = $exe.Directory
+          Write-Host "Uygulama klasörü: $($appDir.FullName)"
+          Write-Host "Çalıştırılabilir dosya: $($exe.Name)"
+          Compress-Archive -Path "$($appDir.FullName)\*" -DestinationPath "GuvenlikTarayiciMasaustu.zip" -Force
+          echo "APP_EXE_NAME=$($exe.Name)" >> $env:GITHUB_ENV
+
+      - name: Paketi yükle
+        uses: actions/upload-artifact@v4
+        with:
+          name: guvenlik-tarayici-masaustu-windows
+          path: GuvenlikTarayiciMasaustu.zip
+          retention-days: 14
+
+  smoke-test:
+    name: Uygulamayı Aç ve Test Et
+    needs: package-windows
+    runs-on: windows-latest
+    steps:
+      - name: Paketi indir
+        uses: actions/download-artifact@v4
+        with:
+          name: guvenlik-tarayici-masaustu-windows
+          path: downloaded
+
+      - name: Paketi aç
+        shell: pwsh
+        run: |
+          Expand-Archive -Path "downloaded/GuvenlikTarayiciMasaustu.zip" -DestinationPath "app-extracted"
+
+      - name: Uygulamayı başlat ve çalıştığını doğrula
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Path "app-extracted" -Recurse -Filter *.exe | Select-Object -First 1
+          if (-not $exe) {
+            Write-Error "Çalıştırılabilir dosya bulunamadı."
+            exit 1
+          }
+          Write-Host "Başlatılıyor: $($exe.FullName)"
+          $proc = Start-Process -FilePath $exe.FullName -PassThru
+          Start-Sleep -Seconds 10
+          if ($proc.HasExited) {
+            Write-Error "Uygulama başlatılamadı veya hemen kapandı (exit code: $($proc.ExitCode))."
+            exit 1
+          }
+          Write-Host "Uygulama başarıyla açıldı ve PID $($proc.Id) ile çalışıyor."
+          Stop-Process -Id $proc.Id -Force
+          Write-Host "Duman testi (smoke test) başarılı."
+
+  release:
+    name: GitHub Release Oluştur
+    needs: smoke-test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Paketi indir
+        uses: actions/download-artifact@v4
+        with:
+          name: guvenlik-tarayici-masaustu-windows
+          path: downloaded
+
+      - name: Sürüm etiketi oluştur
+        id: tag
+        run: echo "tag=desktop-v1.0.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+
+      - name: GitHub Release yayınla
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.tag }}
+          name: "Güvenlik Tarayıcı Masaüstü v1.0.${{ github.run_number }}"
+          body: |
+            APK Güvenlik Tarayıcı - Windows masaüstü sürümü.
+
+            İndirip ZIP dosyasını açtıktan sonra içindeki .exe dosyasını çalıştırabilirsiniz.
+          files: downloaded/GuvenlikTarayiciMasaustu.zip
