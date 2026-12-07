@@ -46,7 +46,7 @@ class ApkAnalyzer {
                         packageName = meta.packageName
                         appLabel = meta.label ?: meta.packageName
                         versionName = meta.versionName
-                        permissions = meta.permissions?.toList().orEmpty()
+                        permissions = meta.permissions?.mapNotNull { it?.name }.orEmpty()
 
                         val manifestXml = apk.manifestXml
                         val doc = DocumentBuilderFactory.newInstance().apply {
